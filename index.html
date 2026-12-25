@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="theme-color" content="#050a14">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icon.png">
+<link rel="apple-touch-icon" href="./icon.png">
+<title>Sticky OS — Zero-Knowledge Experience Vault</title>
+<style>
+  :root { --bg:#050a14; --panel:#0b1324; --panel2:#101c34; --edge:#1d3054; --ink:#eef2fb; --muted:#8fa4c9; --accent:#4b8eff; --gold:#ffc978; --green:#34d399; --red:#f87171; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15.5px/1.55 system-ui,-apple-system,sans-serif; padding:max(22px,env(safe-area-inset-top)) 18px calc(48px + env(safe-area-inset-bottom)); }
+  main { max-width:760px; margin:0 auto; }
+  .eyebrow { font:700 11px/1.2 ui-monospace,monospace; letter-spacing:0.12em; text-transform:uppercase; color:var(--gold); }
+  h1 { margin:8px 0 6px; font-size:clamp(24px,4.5vw,34px); letter-spacing:-0.02em; }
+  p.sub { margin:0 0 22px; color:var(--muted); font-size:14.5px; }
+  .box { padding:18px 20px; border-radius:14px; background:var(--panel); border:1px solid var(--edge); margin-bottom:16px; }
+  .btn {
+    display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:10px 16px;
+    border-radius:11px; border:1px solid var(--edge); background:var(--panel2); color:var(--ink);
+    font:600 14px/1.1 system-ui,-apple-system,sans-serif; cursor:pointer; text-decoration:none;
+  }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.danger { color:var(--red); border-color:rgba(248,113,113,0.35); }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 16px; border-radius:12px; background:var(--panel2); border:1px solid var(--edge); margin-top:10px; flex-wrap:wrap; }
+  .item-title { font-weight:700; font-size:15px; color:#fff; }
+  .item-meta { font-size:12px; color:var(--muted); margin-top:2px; font-family:ui-monospace,monospace; }
+  .err { color:var(--red); font-weight:600; }
+  .spin { display:inline-block; width:16px; height:16px; border:2.5px solid rgba(255,201,120,0.25); border-top-color:var(--gold); border-radius:50%; animation:sp 0.7s linear infinite; vertical-align:-3px; margin-right:8px; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+<main id="vault-root">
+  <div class="eyebrow">STICKY OS · ZERO-KNOWLEDGE EDGE &amp; OFFLINE VAULT</div>
+  <h1 id="hdr-title">Loading Experience…</h1>
+  <p class="sub" id="hdr-sub"><span class="spin"></span>Decrypting locally in browser memory via WebCrypto AES-256-GCM…</p>
+</main>
+<script>
+(() => {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  const DB_NAME = 'sticky_zk_device_vault_v1';
+  const STORE = 'sittings';
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function idbGet(id) {
+    const db = await openDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const r = tx.objectStore(STORE).get(id);
+      r.onsuccess = () => res(r.result || null);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbPut(rec) {
+    try { await navigator.storage?.persist?.(); } catch {}
+    const db = await openDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(rec);
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+  async function idbAll() {
+    const db = await openDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const r = tx.objectStore(STORE).getAll();
+      r.onsuccess = () => res((r.result || []).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)));
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbDel(id) {
+    const db = await openDb();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).delete(id);
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+
+  function b64UrlToBytes(s) {
+    const pad = '='.repeat((4 - (s.length % 4)) % 4);
+    const b64 = (s + pad).replaceAll('-', '+').replaceAll('_', '/');
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function decryptSv01(buf, keyB64Url) {
+    const u8 = new Uint8Array(buf);
+    if (u8.byteLength < 41) throw new Error('Ciphertext truncated.');
+    const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+    if (magic !== 'SV01') throw new Error('Unrecognized ciphertext header.');
+    const flags = u8[4];
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const expSec = Number(dv.getBigUint64(5, false));
+    if (expSec > 0 && Math.floor(Date.now() / 1000) > expSec) {
+      throw new Error('This shared experience link has expired.');
+    }
+    const aad = u8.subarray(0, 13);
+    const iv = u8.subarray(13, 25);
+    const ctAndTag = u8.subarray(25);
+    const rawKey = b64UrlToBytes(keyB64Url);
+    const cryptoKey = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['decrypt']);
+    const decBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, cryptoKey, ctAndTag);
+    if (flags & 1) {
+      const ds = new DecompressionStream('gzip');
+      const decompressed = await new Response(new Blob([decBuf]).stream().pipeThrough(ds)).arrayBuffer();
+      return new TextDecoder().decode(decompressed);
+    }
+    return new TextDecoder().decode(decBuf);
+  }
+
+  function injectVaultToolbarHook(htmlStr, itemId, alreadySaved) {
+    let clean = htmlStr
+      .replace('<link rel="manifest" href="/manifest.webmanifest">', '<link rel="manifest" href="./manifest.webmanifest">')
+      .replace('<link rel="apple-touch-icon" href="/icon.svg">', '<link rel="icon" type="image/png" href="./icon.png"><link rel="apple-touch-icon" href="./icon.png">')
+      .replace("navigator.serviceWorker.register('/sw.js')", "navigator.serviceWorker.register('./sw.js')");
+
+    window.__STICKY_RAW_DEC_HTML__ = clean;
+    window.__STICKY_VAULT_ITEM_ID__ = itemId;
+    window.__STICKY_VAULT_ALREADY_SAVED__ = Boolean(alreadySaved);
+
+    const vaultScript =
+      '<script>(function(){' +
+      'var attach=function(){' +
+      'var tb=document.querySelector(".toolbar");' +
+      'if(!tb||document.getElementById("btn-vault-pin"))return;' +
+      'var vb=document.createElement("button");vb.type="button";vb.id="btn-vault-home";vb.textContent="← Vault";' +
+      'vb.addEventListener("click",function(){location.href=location.pathname;});' +
+      'var pb=document.createElement("button");pb.type="button";pb.id="btn-vault-pin";pb.className="accent-gold";' +
+      'pb.textContent=window.__STICKY_VAULT_ALREADY_SAVED__?"✓ Saved Offline":"📌 Save Offline";' +
+      'pb.addEventListener("click",async function(){' +
+      'try{try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist();}catch(e){}' +
+      'var req=indexedDB.open("sticky_zk_device_vault_v1",1);' +
+      'req.onupgradeneeded=function(){if(!req.result.objectStoreNames.contains("sittings"))req.result.createObjectStore("sittings",{keyPath:"id"});};' +
+      'req.onsuccess=function(){var db=req.result;var tx=db.transaction("sittings","readwrite");' +
+      'var h1=document.querySelector("h1");var title=(h1&&h1.textContent?h1.textContent.trim():document.title)||"Sitting";' +
+      'tx.objectStore("sittings").put({id:window.__STICKY_VAULT_ITEM_ID__,title:title,savedAt:Date.now(),html:window.__STICKY_RAW_DEC_HTML__});' +
+      'tx.oncomplete=function(){pb.textContent="✓ Saved Offline";};};}catch(e){pb.textContent="Save Error";}' +
+      '});' +
+      'tb.prepend(pb);tb.prepend(vb);' +
+      '};' +
+      'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",attach);else setTimeout(attach,0);' +
+      '})();<' + '/script>';
+
+    const closeBody = clean.lastIndexOf('</body>');
+    return closeBody > 0 ? clean.slice(0, closeBody) + vaultScript + clean.slice(closeBody) : clean + vaultScript;
+  }
+
+  function renderFullDocument(htmlStr, itemId, alreadySaved) {
+    const hydrated = injectVaultToolbarHook(htmlStr, itemId, alreadySaved);
+    document.open();
+    document.write(hydrated);
+    document.close();
+  }
+
+  async function renderShelf(errorMsg = '') {
+    const root = document.getElementById('vault-root');
+    const saved = await idbAll().catch(() => []);
+    root.innerHTML =
+      '<div class="eyebrow">STICKY OS · OFFLINE DEVICE VAULT</div>' +
+      '<h1>Saved Experiences on This Device</h1>' +
+      '<p class="sub">Runs 100% offline in Airplane Mode even when your Mac is powered off. Add this page to your iPhone or iPad Home Screen for one-tap offline access.</p>' +
+      (errorMsg ? '<div class="box err">' + errorMsg + '</div>' : '') +
+      '<div class="box">' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
+          '<div><b>Open Any Exported .html File Offline</b><div style="font-size:13px;color:var(--muted);margin-top:3px">Pick from iPhone/iPad Files, AirDrop, iCloud, or Google Drive—never uploaded anywhere.</div></div>' +
+          '<label class="btn primary" style="cursor:pointer">📂 Open .html File<input type="file" id="local-file-picker" accept=".html,text/html" style="display:none"></label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="box">' +
+        '<div class="eyebrow">PINNED OFFLINE ON THIS DEVICE (' + saved.length + ')</div>' +
+        (saved.length === 0
+          ? '<p style="color:var(--muted);font-size:14px;margin-top:10px">No sittings pinned yet. Open a <code>#id.key</code> share link and tap <b>📌 Save Offline</b>, or import a local <code>.html</code> file above.</p>'
+          : saved.map((item) =>
+              '<div class="item">' +
+                '<div style="flex:1;min-width:200px"><div class="item-title">' + item.title.replaceAll('<', '&lt;') + '</div>' +
+                '<div class="item-meta">Saved ' + new Date(item.savedAt).toLocaleString() + ' · ' + (item.html.length / 1048576).toFixed(2) + ' MB</div></div>' +
+                '<div style="display:flex;gap:8px">' +
+                  '<button type="button" class="btn primary" data-open-id="' + item.id + '">▶ Open</button>' +
+                  '<button type="button" class="btn danger" data-del-id="' + item.id + '">✕</button>' +
+                '</div>' +
+              '</div>'
+            ).join('')) +
+      '</div>';
+
+    document.getElementById('local-file-picker')?.addEventListener('change', async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const html = await file.text();
+      const id = 'local_' + Date.now().toString(36);
+      const lo = html.toLowerCase();
+      const tOpen = lo.indexOf('<title>');
+      const tClose = tOpen >= 0 ? lo.indexOf('</title>', tOpen + 7) : -1;
+      let title = tOpen >= 0 && tClose > tOpen ? html.slice(tOpen + 7, tClose).trim() : file.name;
+      const dashIdx = title.indexOf(' — Sticky OS');
+      if (dashIdx > 0) title = title.slice(0, dashIdx).trim();
+      await idbPut({ id, title, savedAt: Date.now(), html });
+      renderFullDocument(html, id, true);
+    });
+
+    root.querySelectorAll('[data-open-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const rec = await idbGet(btn.getAttribute('data-open-id'));
+        if (rec?.html) renderFullDocument(rec.html, rec.id, true);
+      });
+    });
+    root.querySelectorAll('[data-del-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await idbDel(btn.getAttribute('data-del-id'));
+        renderShelf();
+      });
+    });
+  }
+
+  async function boot() {
+    const rawHash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+    if (!rawHash) {
+      await renderShelf();
+      return;
+    }
+    const dotIdx = rawHash.indexOf('.');
+    if (dotIdx <= 0) {
+      await renderShelf('Invalid capability link format (expected #<id>.<key>).');
+      return;
+    }
+    const shareId = rawHash.slice(0, dotIdx);
+    const keyB64 = rawHash.slice(dotIdx + 1);
+    for (let i = 0; i < shareId.length; i++) {
+      const c = shareId.charCodeAt(i);
+      if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) {
+        await renderShelf('Malformed share identifier.');
+        return;
+      }
+    }
+
+    const localPinned = await idbGet(shareId).catch(() => null);
+    if (localPinned?.html && !navigator.onLine) {
+      renderFullDocument(localPinned.html, shareId, true);
+      return;
+    }
+
+    try {
+      const res = await fetch('./b/' + shareId + '.enc', { cache: 'no-store' });
+      if (res.status === 404 || res.status === 410) {
+        throw new Error('This shared experience link has been revoked or does not exist.');
+      }
+      if (!res.ok) throw new Error('Network error HTTP ' + res.status);
+      const buf = await res.arrayBuffer();
+      const html = await decryptSv01(buf, keyB64);
+      renderFullDocument(html, shareId, Boolean(localPinned));
+    } catch (err) {
+      if (localPinned?.html) {
+        renderFullDocument(localPinned.html, shareId, true);
+        return;
+      }
+      await renderShelf(String(err?.message || err));
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
